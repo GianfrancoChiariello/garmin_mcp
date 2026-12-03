@@ -6,21 +6,22 @@ WORKDIR /app
 
 # Install uv for faster dependency management
 # https://github.com/astral-sh/uv
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+# Versión fija: con :latest cada release de uv invalidaba todas las capas siguientes.
+COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /usr/local/bin/uv
 
 # Set environment variables
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     UV_SYSTEM_PYTHON=1
 
-# Copy dependency files and README first for better layer caching
+# Dependencies first, in their own layer: it is rebuilt only when pyproject.toml
+# changes. A code-only change reuses it (matters on the 1 GB deploy VM).
 COPY pyproject.toml README.md ./
+RUN uv pip install -r pyproject.toml
 
-# Copy the application source code (needed for editable install)
+# Application source, then the project itself without re-resolving dependencies
 COPY src/ ./src/
-
-# Install dependencies using uv
-RUN uv pip install -e .
+RUN uv pip install --no-deps -e .
 
 # Copy test files (optional, for testing in container)
 COPY tests/ ./tests/
