@@ -11,6 +11,7 @@ Tests tools from:
 - __init__ / main (1 tool - list_activities)
 Total: 27 tools
 """
+import datetime
 import json
 import logging
 import requests
@@ -779,7 +780,7 @@ async def test_add_body_composition_tool(app_with_data_management, mock_garmin_c
     )
     assert result is not None
     mock_garmin_client.add_body_composition.assert_called_once_with(
-        "2024-01-15",
+        data_management._fit_timestamp("2024-01-15"),
         weight=70.0,
         percent_fat=15.0,
         percent_hydration=None,
@@ -1246,3 +1247,40 @@ async def test_menstrual_calendar_deduplicates_cycles_crossing_chunk_seam(
 
     assert json.loads(result[0][0].text) == wrap([before, spanning, after])
     assert mock_garmin_client.get_menstrual_calendar_data.call_count == 2
+
+
+def _fit_epoch(local_naive: str) -> float:
+    """What garminconnect's FIT encoder does with the timestamp it receives."""
+    import time
+    return time.mktime(datetime.datetime.fromisoformat(local_naive).timetuple())
+
+
+@pytest.mark.parametrize(
+    "given, expected_utc",
+    [
+        # Bare date: noon UTC, so it stays on that day in Argentina (was 21:00 of the day before)
+        ("2026-12-03", "2026-12-03T12:00:00+00:00"),
+        # Moment with offset: the exact instant, not the wall time read as server time
+        ("2026-12-03T09:05:00-03:00", "2026-12-03T12:05:00+00:00"),
+        ("2026-12-03T00:30:00-03:00", "2026-12-03T03:30:00+00:00"),
+    ],
+)
+def test_fit_timestamp_keeps_the_right_instant(given, expected_utc):
+    passed = data_management._fit_timestamp(given)
+    assert "+" not in passed and passed.count("-") == 2  # naive local time, as garminconnect expects
+    assert _fit_epoch(passed) == datetime.datetime.fromisoformat(expected_utc).timestamp()
+
+
+@pytest.mark.parametrize("tz", ["UTC", "America/Argentina/Buenos_Aires", "Europe/Madrid"])
+def test_fit_timestamp_does_not_depend_on_server_timezone(monkeypatch, tz):
+    import time
+    monkeypatch.setenv("TZ", tz)
+    time.tzset()
+    try:
+        passed = data_management._fit_timestamp("2026-12-03T09:05:00-03:00")
+        assert _fit_epoch(passed) == datetime.datetime(2026, 12, 3, 12, 5, tzinfo=datetime.timezone.utc).timestamp()
+        day = data_management._fit_timestamp("2026-12-03")
+        assert datetime.datetime.fromtimestamp(_fit_epoch(day), datetime.timezone(datetime.timedelta(hours=-3))).date() == datetime.date(2026, 12, 3)
+    finally:
+        monkeypatch.delenv("TZ", raising=False)
+        time.tzset()

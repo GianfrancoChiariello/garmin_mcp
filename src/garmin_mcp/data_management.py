@@ -16,6 +16,29 @@ def configure(client):
     garmin_client = client
 
 
+def _fit_timestamp(date: str) -> str:
+    """Timestamp for garminconnect's FIT upload, in this server's local time.
+
+    garminconnect turns the datetime into the FIT timestamp with
+    time.mktime(), which reads it as the server's local time and ignores any
+    UTC offset. Two cases recorded the weigh-in on the wrong day:
+    - a bare date became local midnight; on a UTC server that is 21:00 of the
+      day before in Argentina (UTC-3);
+    - an offset such as -03:00 was dropped, shifting the time by hours.
+    A bare date now goes to 12:00 UTC (the same calendar day from UTC-11 to
+    UTC+11) and an offset is converted to the server's local time first.
+    """
+    value = date.strip()
+    if len(value) == 10:
+        day = datetime.date.fromisoformat(value)
+        moment = datetime.datetime(day.year, day.month, day.day, 12, tzinfo=datetime.timezone.utc)
+    else:
+        moment = datetime.datetime.fromisoformat(value)
+        if moment.tzinfo is None:
+            return moment.isoformat(timespec="seconds")
+    return moment.astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
+
+
 def register_tools(app):
     """Register all data management tools with the MCP server app"""
     
@@ -38,7 +61,8 @@ def register_tools(app):
         """Add body composition data
         
         Args:
-            date: Date in YYYY-MM-DD format
+            date: Date in YYYY-MM-DD format, or the moment of the weigh-in with
+                its UTC offset (YYYY-MM-DDThh:mm:ss-03:00) to keep the exact time
             weight: Weight in kg
             percent_fat: Body fat percentage
             percent_hydration: Hydration percentage
@@ -67,7 +91,7 @@ def register_tools(app):
                         "at least 0 and below 655.35 for FIT encoding"
                     )
             result = garmin_client.add_body_composition(
-                date,
+                _fit_timestamp(date),
                 weight=weight,
                 percent_fat=percent_fat,
                 percent_hydration=percent_hydration,
